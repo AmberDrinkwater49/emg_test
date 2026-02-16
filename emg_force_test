@@ -1,0 +1,156 @@
+/*
+--EMG Force Test Code--
+This code is to run a test in which the use moves their arm with EMGs and an imu.
+The code must:
+- Take in EMG data (Post processing board)
+- Count time
+- Take in IMU data
+  - address is 0x68
+  - Can do SPI or I2C. Given low amount of peripherals in this test, we will use SPI since it is faster
+- Store data into CSVs
+
+
+Sources used:
+IMU - https://learn.adafruit.com/adafruit-icm20649-wide-range-6-dof-imu-accelerometer-and-gyro
+analogRead() - https://docs.arduino.cc/language-reference/en/functions/analog-io/analogRead/
+analogReference() - https://docs.arduino.cc/language-reference/en/functions/analog-io/analogReference/?_gl=1*1vowsjt*_up*MQ..*_ga*MTI4NzI3NzcyOC4xNzcxMDk3NzY3*_ga_NEXN8H46L5*czE3NzEwOTc3NjYkbzEkZzAkdDE3NzEwOTc3NjYkajYwJGwwJGgxNzY0Mzg3OTE3
+analogReadResolution() - https://docs.arduino.cc/language-reference/en/functions/analog-io/analogReadResolution/?_gl=1*1vowsjt*_up*MQ..*_ga*MTI4NzI3NzcyOC4xNzcxMDk3NzY3*_ga_NEXN8H46L5*czE3NzEwOTc3NjYkbzEkZzAkdDE3NzEwOTc3NjYkajYwJGwwJGgxNzY0Mzg3OTE3
+arrays in Arduino - https://docs.arduino.cc/language-reference/en/variables/data-types/array/
+time - https://docs.arduino.cc/language-reference/en/functions/time/millis/
+putty - https://datalab.medium.com/arduino-ide-serial-data-export-by-putty-6a77631a23ea
+putty home site - https://www.chiark.greenend.org.uk/~sgtatham/putty/
+*/
+
+//CONFIGURE PUTTY BEFORE USE
+
+
+
+//Includes
+#include <Adafruit_ICM20649.h>
+#include <Adafruit_Sensor.h>
+#include <Wire.h>
+
+//Declarations
+Adafruit_ICM20649 icm;
+uint16_t measurement_delay_us = 65535; // Delay between measurements for testing, this value comes from the example code. Look into changing if the system doesn't work.
+
+// For SPI mode, we need a CS pin
+#define ICM_CS 10
+// For software-SPI mode we need SCK/MOSI/MISO pins
+#define ICM_SCK 13
+#define ICM_MISO 12
+#define ICM_MOSI 11
+
+//Analog set up
+int analog_pin = A3;
+const float V_REF = 5.0;     // Analog reference voltage, either external or internal reference. Check board specs with analogReference() docs
+const float R_BITS = 10.0;   // ADC resolution. Check board specs to see if we can go higher
+const float ADC_STEPS = (1 << int(R_BITS)) - 1; // Number of steps (2^R_BITS - 1)
+
+
+
+
+long timeOffset = 0;
+
+void setup() {
+  // put your setup code here, to run once:
+  // Analog pin for EMG data
+  // Clock setup
+
+  Serial.begin(115200);
+  while (!Serial)
+    delay(10); // will pause Zero, Leonardo, etc until serial console opens
+
+
+  //-------------------- IMU setup ----------------------------------
+  Serial.println("Adafruit ICM20649 test!");
+
+  // Try to initialize!
+    // if (!icm.begin_I2C()) {
+    // if (!icm.begin_SPI(ICM_CS)) {
+  if (!icm.begin_SPI(ICM_CS, ICM_SCK, ICM_MISO, ICM_MOSI)) {
+
+    Serial.println("Failed to find ICM20649 chip");
+    while (1) {
+      delay(10);
+    }
+  }
+  Serial.println("ICM20649 Found!");
+  // icm.setAccelRange(ICM20649_ACCEL_RANGE_4_G);
+  Serial.print("Accelerometer range set to: ");
+  switch (icm.getAccelRange()) {
+  case ICM20649_ACCEL_RANGE_4_G:
+    Serial.println("+-4G");
+    break;
+  case ICM20649_ACCEL_RANGE_8_G:
+    Serial.println("+-8G");
+    break;
+  case ICM20649_ACCEL_RANGE_16_G:
+    Serial.println("+-16G");
+    break;
+  case ICM20649_ACCEL_RANGE_30_G:
+    Serial.println("+-30G");
+    break;
+  }
+
+    // icm.setGyroRange(ICM20649_GYRO_RANGE_500_DPS);
+  Serial.print("Gyro range set to: ");
+  switch (icm.getGyroRange()) {
+  case ICM20649_GYRO_RANGE_500_DPS:
+    Serial.println("500 degrees/s");
+    break;
+  case ICM20649_GYRO_RANGE_1000_DPS:
+    Serial.println("1000 degrees/s");
+    break;
+  case ICM20649_GYRO_RANGE_2000_DPS:
+    Serial.println("2000 degrees/s");
+    break;
+  case ICM20649_GYRO_RANGE_4000_DPS:
+    Serial.println("4000 degrees/s");
+    break;
+  }
+
+  //  icm.setAccelRateDivisor(4095);
+  uint16_t accel_divisor = icm.getAccelRateDivisor();
+  float accel_rate = 1125 / (1.0 + accel_divisor);
+
+  Serial.print("Accelerometer data rate divisor set to: ");
+  Serial.println(accel_divisor);
+  Serial.print("Accelerometer data rate (Hz) is approximately: ");
+  Serial.println(accel_rate);
+
+  //  icm.setGyroRateDivisor(255);
+  uint8_t gyro_divisor = icm.getGyroRateDivisor();
+  float gyro_rate = 1100 / (1.0 + gyro_divisor);
+
+  Serial.print("Gyro data rate divisor set to: ");
+  Serial.println(gyro_divisor);
+  Serial.print("Gyro data rate (Hz) is approximately: ");
+  Serial.println(gyro_rate);
+  Serial.println();
+
+  // ------------------------------ End IMU setup -----------------------
+
+
+}
+
+
+void loop() {
+  // put your main code here, to run repeatedly:
+//  /* Get a new normalized sensor event */
+  sensors_event_t accel;
+  sensors_event_t gyro;
+  sensors_event_t temp;
+  icm.getEvent(&accel, &gyro, &temp);
+
+  // Read Z acceleration and X acceleration (base on gravity)
+  float z-accel = accel.acceleration.z; // We can use this to find angle with the ground.
+  float x-accel = accel.acceleration.x; //may use y need to check when mounting
+
+  //Read EMG signal
+  int rawValue = analogRead(analog_pin); // Read the analog input
+  float emg_data = (rawValue / ADC_STEPS) * V_REF; // Convert to voltage
+
+  Serial.println(degrees(atan(z-accel/x-accel)) + "||" + emg_data + "||" + micros() + ",")
+
+}
